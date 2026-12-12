@@ -55,6 +55,29 @@
 <meta name="description" content="Quote and buy Assurity term life online, start to finish, without an agent. Pick your coverage, see the price move as you change it, and apply in minutes.">
 <script src="js/qb-actions.js"></script>
 <script src="js/qb-config.js"></script>
+<!--
+  THE LEAD, AND THE SESSION IT HANGS ON -- QBP-753.
+
+  This page had neither. It asked for a name, a date of birth, a phone
+  number, an email address and an SMS consent, priced a real policy with
+  a real carrier, and sent none of it anywhere: window.QuoteBot was
+  undefined, so sessionId() in loadComparison was undefined too, no
+  QuoteRequest was ever written against this page, and no contact was
+  ever created. Every visitor who ran a quote here was invisible.
+
+  It was the only one of the fourteen pages in this repo without these
+  two scripts. Continue Application could not work without them -- the
+  server opens an application only against a contact whose own quote
+  matches the session, which is what stops a public endpoint being used
+  to open applications against people who never asked.
+-->
+<script src="js/quotebot-consent.js"
+        data-version="2026-09-28"
+        data-endpoint="https://api.quote-bot.com/lead/consent"
+        data-analytics-id="G-TYQJ5CCJ1H"></script>
+<script src="js/quotebot-capture.js"
+        data-endpoint="https://api.quote-bot.com/lead/"
+        data-tool="agentless"></script>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@0,400;0,600;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root {
@@ -140,9 +163,6 @@ select { cursor: pointer; appearance: none; background-image: url("data:image/sv
 .cta-btn:active { transform: translateY(0); }
 .privacy-note { font-size: 11px; color: var(--gray-mid); text-align: center; line-height: 1.5; }
 .privacy-note a { color: var(--accent); font-weight: 600; }
-.sms-consent { display: flex; align-items: flex-start; gap: 8px; margin-top: 9px; }
-.sms-consent input[type="checkbox"] { flex-shrink: 0; margin-top: 2px; width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
-.sms-consent label { font-size: 10.5px; font-weight: 400; color: var(--gray-mid); text-transform: none; letter-spacing: 0; line-height: 1.45; cursor: pointer; display: block; }
 
 /* ============ RESULTS PANEL ============ */
 .results-panel { min-height: 400px; }
@@ -354,6 +374,7 @@ select { cursor: pointer; appearance: none; background-image: url("data:image/sv
 .price-toggle span { cursor: pointer; transition: color var(--transition); }
 .price-toggle span.active { color: var(--primary); font-weight: 700; }
 .cov-continue { background: var(--green); }
+.cov-start-problem { margin-top: 10px; padding: 9px 12px; border-radius: var(--radius); background: #fdecec; border: 1px solid rgba(220,38,38,0.3); font-size: 12px; line-height: 1.5; color: var(--red); text-align: center; }
 .cov-terms { font-size: 12px; color: var(--gray-mid); margin-top: 12px; line-height: 1.5; text-align: center; }
 .cov-terms a { color: var(--accent); font-weight: 700; }
 
@@ -972,16 +993,35 @@ footer { background: var(--primary-dark); padding: 40px 32px; margin-top: 48px; 
 
         <div class="field-divider"></div>
 
+        <!--
+          THE SMS OPT-IN IS THE SHARED ONE -- QBP-753.
+
+          What stood under this field was this page's own sentence, and the
+          server would have refused it in silence: it records consent only
+          where the disclosure names recurring automated marketing, and
+          this one said "we will only message about your quote". The box
+          was read by nothing either -- readSmsOptIn looks for the marked-up
+          box the marker mounts -- so a visitor could tick it and have the
+          tick go nowhere.
+
+          The wording comes from quotebot-capture.js now, which
+          sms-disclosure-mirror.test.mjs holds word for word against the
+          Lambda that validates it. One sentence, two repositories, one test
+          keeping them the same.
+
+          The marker sits DIRECTLY under the input with nothing between:
+          sms-optin-present.test.mjs reads the 700 characters above it and
+          wants the phone field there, which is how it tells an opt-in under
+          the number it asks about from one floating elsewhere on the page.
+        -->
         <div class="field">
           <label>Phone <span class="req">*</span></label>
           <div class="phone-wrap">
             <span class="phone-flag">🇺🇸</span>
             <input type="tel" id="phone" placeholder="(555) 123-4567">
           </div>
-          <div class="sms-consent">
-            <input type="checkbox" id="smsConsent">
-            <label for="smsConsent">I agree to receive SMS messages from Quote Bot about my insurance quote. Message frequency varies but we will only message about your quote. Message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not required to make a purchase.</label>
-          </div>
+          <!-- The shared opt-in; wording from quotebot-capture.js. QBP-753. -->
+          <div data-qb-sms-optin></div>
         </div>
 
         <div class="field">
@@ -990,7 +1030,22 @@ footer { background: var(--primary-dark); padding: 40px 32px; margin-top: 48px; 
         </div>
 
         <button class="cta-btn" id="quoteBtn">See My Quote Now! →</button>
-        <p class="privacy-note">By continuing you agree to our <a href="https://quote-bot.com/terms-of-service/" target="_blank">Terms</a> &amp; <a href="https://quote-bot.com/privacy-policy/" target="_blank">Privacy Policy</a>. No spam, ever.</p>
+        <!--
+          THE DISCLOSURE THE RECORD KEEPS -- QBP-753, and it had to change.
+
+          What stood here agreed to the Terms and the Privacy Policy and
+          named no way of being contacted. lead-capture derives which
+          consents to record from this exact text and deliberately refuses
+          a channel the wording does not name, so capturing against the old
+          sentence would have filed a lead nobody was permitted to ring,
+          text or email -- silently, since a refusal to record is not an
+          error.
+
+          This is the wording the other thirteen pages carry, and
+          consent-selector-resolves.test.mjs reads it off the page to check
+          that what we store is what somebody actually saw.
+        -->
+        <p class="privacy-note" id="qb-consent">By continuing you agree to be contacted by a licensed Quote-Bot specialist by phone, SMS, or email to follow up on this request. You can opt out any time. We never sell your information. You also agree to our <a href="https://quote-bot.com/terms-of-service/" target="_blank">Terms</a> &amp; <a href="https://quote-bot.com/privacy-policy/" target="_blank">Privacy Policy</a>.</p>
 
       </div>
     </aside>
@@ -1061,7 +1116,8 @@ footer { background: var(--primary-dark); padding: 40px 32px; margin-top: 48px; 
                   <p class="price-pending" id="pricePending" hidden><span class="price-dots" aria-hidden="true"><i></i><i></i><i></i></span>Pricing with Assurity</p>
                 </div>
               </div>
-              <button class="cta-btn cov-continue" type="button">Continue Application</button>
+              <button class="cta-btn cov-continue" id="covContinue" type="button">Continue Application</button>
+              <p class="cov-start-problem" id="covStartProblem" hidden></p>
               <p class="cov-terms">By clicking Start Application, I have read and agree to the <a href="https://quote-bot.com/terms-of-service/" target="_blank">Terms and Conditions</a> and <a href="https://quote-bot.com/privacy-policy/" target="_blank">Privacy Policy</a>.</p>
             </div>
             <div class="cov-riders">

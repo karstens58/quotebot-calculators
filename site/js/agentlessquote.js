@@ -937,7 +937,10 @@ function pricePresently(){
 function priceImmediately(){
   invalidatePrice();
   clearTimeout(priceTimer);
-  priceNow();
+  /* RETURNED, so a caller that must know when the price has landed can
+     wait for it -- the lead capture on the quote button does. Nothing
+     else awaits it and nothing has to. */
+  return priceNow();
 }
 
 riderPanel.addEventListener('click', (e) => {
@@ -1205,19 +1208,206 @@ document.getElementById('ptYearly').addEventListener('click', () => { billing='y
 
 function shown(){ return document.getElementById('resultsContent').classList.contains('show'); }
 
+/* ---------- THE LEAD, AND THE APPLICATION IT LEADS TO -- QBP-753 -------
+ *
+ * This page priced a real policy with a real carrier and told the system
+ * nothing about who was asking. No contact, no quote row, no session --
+ * so Continue Application had nothing to continue from, which is why it
+ * was a button with no handler rather than a handler that was broken.
+ */
+
+/**
+ * THE FIGURES THAT WERE ON THE SCREEN, which is what a disputed quote is
+ * answered with a year later.
+ *
+ * The Assurity row is the one in the price box -- their Monthly and their
+ * Annual, each as they sent it, never one derived from the other, for the
+ * reason renderPrice gives at length. The comparison rows follow exactly
+ * as rendered: the page shows a monthly figure for each and nothing else,
+ * so nothing else is claimed here.
+ *
+ * Empty when there is no Assurity price, and an empty array is NOT the
+ * same as `results: null` -- null tells lead-capture to file no record at
+ * all, which is how six pages in this repo came to have no record of
+ * anything they ever showed.
+ */
+function shownResults(){
+  const out = [];
+  if (currentQuote && currentQuote.total){
+    out.push({
+      carrier: 'Assurity',
+      product: 'Term Life',
+      monthlyPremium: Number(currentQuote.total.Monthly) || null,
+      annualPremium: Number(currentQuote.total.Annual) || null,
+      /* The only row on this page a visitor can buy without an agent, and
+         the distinction has to survive into the record. */
+      label: 'No agent needed',
+    });
+  }
+  (Array.isArray(COMPARE) ? COMPARE : []).forEach((c) => {
+    out.push({
+      carrier: c.carrierName,
+      product: c.productName,
+      monthlyPremium: Number(c.monthly) || null,
+      annualPremium: null,
+      label: '',
+    });
+  });
+  return out;
+}
+
+/**
+ * Hand over what the visitor just typed, and what they were shown.
+ *
+ * CALLED IN A `finally` AFTER THE PRICING, not beside it. Called beside
+ * it, capture wins the race every time: the first run files no premiums
+ * and a second files the PREVIOUS run's, which is the worse half -- a
+ * record that is confidently wrong rather than visibly empty. That is
+ * QBP-548's lesson and tests/capture-waits-for-the-prices.test.mjs is
+ * what holds this page to it.
+ *
+ * In a `finally` rather than after an `await`, because a lead must not be
+ * lost to a carrier being briefly down. The consent and the routing
+ * matter whether or not Assurity answered.
+ *
+ * `premiumsAreEstimates: false` is an honest claim here and only here:
+ * every figure in shownResults came from a carrier, Assurity's from their
+ * own quote endpoint and the rest from Compulife's filed rates. Nothing
+ * on this page is modelled.
+ *
+ * Capture must never break the quote: a visitor who gets no price because
+ * a lead POST threw has lost the thing they came for.
+ */
+function qbCaptureLead(){
+  if (!window.QuoteBot) return;
+  try {
+    const email = document.getElementById('email').value.trim();
+    if (!email) return;
+    const inp = getInputs();
+    /* ITS OWN NAME. `note` is taken further up this file by the rider
+       help text, and tests/consent-selector-resolves.test.mjs follows
+       the first definition of the name it sees -- so a shared name
+       pointed the only check on our consent evidence at the wrong
+       element, and reported the page as unreadable rather than wrong. */
+    const consentNote = document.querySelector('#qb-consent');
+    window.QuoteBot.capture({
+      email,
+      phone: document.getElementById('phone').value.trim(),
+      firstName: inp.firstName,
+      lastName: inp.lastName,
+      productLine: 'TERM_LIFE',
+      /* What they asked for, in the server's own field names where it has
+         them -- faceAmount is lifted out of this blob into its typed
+         column, and the rest rides along as the record of the ask. */
+      inputs: {
+        faceAmount: COV_STOPS[sliderIndex],
+        termYears: selectedTerm,
+        dateOfBirth: inp.dob,
+        /* THE CODE, NOT THE LABEL. The control shows "Colorado" and
+           every other page, the carrier call on this one included,
+           sends CO. A record holding the long name is a record that
+           does not group with the rest. */
+        state: STATE_CODES[inp.state] || inp.state,
+        gender: inp.gender,
+        tobacco: inp.tobacco === 'Yes',
+        /* ASSURITY'S OWN, AS CHOSEN. Named riskClass for the reason the
+           carrier call names it that: there is no ladder to map and
+           calling it healthClass in the record would imply one. */
+        riskClass: inp.health,
+      },
+      results: shownResults(),
+      premiumsAreEstimates: false,
+      /* ONE LINE, deliberately. consent-selector-resolves.test.mjs finds
+         the key below and reads to the end of THAT line to learn which
+         element the disclosure came from, so wrapping it leaves the only
+         check on our consent evidence unable to resolve this page. The
+         key is not written in this comment for the same reason: the test
+         takes the first occurrence it finds, comment or code. */
+      consentText: consentNote ? consentNote.textContent.replace(/\s+/g, ' ').trim() : null,
+    });
+  } catch (e) { /* never at the cost of the quote */ }
+}
+
+/**
+ * Continue Application: open it, and go where the server sends us.
+ *
+ * THE SERVER DECIDES WHO THIS IS, not this page. It is handed an email
+ * and the session, and it answers only if that address has a quote of its
+ * own from this session -- so a form filled in with somebody else's
+ * address opens nothing. That is also why there is no point sending the
+ * name, the date of birth or the coverage: the application is built from
+ * the quote row, never from what this button claims.
+ *
+ * `next` is followed with assign() rather than replace(), so Back still
+ * returns to the quote. Somebody who opens the questions and thinks
+ * better of the coverage amount should not have to start again.
+ */
+function continueApplication(){
+  const btn = document.getElementById('covContinue');
+  const problem = document.getElementById('covStartProblem');
+  const say = (msg) => {
+    problem.textContent = msg;
+    problem.hidden = false;
+    btn.disabled = false;
+    btn.textContent = 'Continue Application';
+  };
+  problem.hidden = true;
+
+  const email = document.getElementById('email').value.trim();
+  if (!window.QuoteBot || !email){
+    /* Both reachable: the capture script failing to load, and somebody
+       reaching the results with the email cleared. One sentence for both,
+       because the fix is the same and neither is theirs to diagnose. */
+    return say('We need the email address from your quote to continue. '
+      + 'Please check it and try again.');
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Opening your application\u2026';
+  window.QuoteBot.start({ email }).then((res) => {
+    if (res.ok && res.next){ window.location.assign(res.next); return; }
+    /* The server's own words when it refused, and a plain line when it
+       simply did not match -- which from here is indistinguishable from
+       the quote having gone stale, and is handled the same way. */
+    say(res.error || 'We could not open your application. Please run your '
+      + 'quote again and press Continue.');
+  });
+}
+
 // MAIN reveal
-document.getElementById('quoteBtn').addEventListener('click', () => {
+document.getElementById('quoteBtn').addEventListener('click', async () => {
   seedFromIntake();
   renderRiders();          // the empty state, until the carrier answers
-  loadPanel();
   renderAll();
-  /* Price the policy itself straight away -- no debounce, nobody is still
-     deciding. The premium is what they came for. */
-  priceImmediately();
+
+  /*
+   * THE PANEL AND THE PRICE GO UP BEFORE EITHER IS AWAITED. The results
+   * side is revealed first and fills in as the answers land, which is the
+   * behaviour this page already had -- awaiting before the reveal would
+   * hold a blank page over two round trips for no one's benefit.
+   */
   document.getElementById('emptyState').style.display = 'none';
   document.getElementById('resultsContent').classList.add('show');
   document.querySelector('.quote-grid').classList.add('results-mode');
   window.scrollTo({ top: 0, behavior: 'smooth' });
+
+  /*
+   * AND THE LEAD GOES AFTER THEM -- QBP-753, QBP-548.
+   *
+   * loadPanel decides which riders exist and priceNow is the premium, so
+   * capture before either has landed files a record of a screen nobody
+   * saw. Both are awaited; the comparison table is not, because it is
+   * fetched inside priceNow's own continuation and the Assurity figure is
+   * the one the record turns on.
+   *
+   * try/finally, so a carrier outage costs the premiums and not the lead.
+   */
+  try {
+    await loadPanel();
+    await priceImmediately();
+  } finally {
+    qbCaptureLead();
+  }
 });
 // Edit -> bring inputs back
 function editInputs(){
@@ -1229,6 +1419,9 @@ function editInputs(){
    a Content-Security-Policy without 'unsafe-inline' blocks those. Only what
    is registered here can be reached from an attribute. */
 window.qbActions.register({ editInputs: editInputs });
+
+document.getElementById('covContinue')
+  .addEventListener('click', continueApplication);
 
 /*
  * ONCE AT LOAD, so the control matches the tobacco answer the form starts

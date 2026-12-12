@@ -1796,6 +1796,66 @@
     },
 
     /**
+     * Open the application itself and get the address of the questions.
+     *
+     * NOT `apply` ABOVE, AND THE DIFFERENCE IS WHO PICKS IT UP. `apply`
+     * records that somebody wants to proceed and moves the lead to
+     * APPLICATION_STARTED for an AGENT. This one opens the Application,
+     * mints the applicant's own link and hands it back: the visitor goes
+     * straight to the questions and nobody is waiting for them. Two
+     * endpoints because they are two different things, and merging them
+     * would make one that sometimes opens a carrier case.
+     *
+     * CAPTURE MUST HAVE HAPPENED, for the same reason apply must: the
+     * server will only open an application against a contact whose own
+     * QuoteRequest matches this session. A button reachable before the
+     * email gate answers 200 and starts nothing -- deliberately, so this
+     * cannot be used to find out whose address is in the system.
+     *
+     * NEVER QUEUED, unlike every other call in this file. The whole value
+     * of the answer is a link to follow NOW; a `next` retrieved from a
+     * queue tomorrow arrives with nobody in front of the screen and, worse,
+     * mints a credential nobody asked for at a moment nobody chose.
+     *
+     * @param {object} intent
+     * @param {string} intent.email  the address they were quoted under
+     * @returns {Promise<{ok:boolean,next:string|null,error:string|null}>}
+     *   Resolves rather than rejecting, always. `next` is set only when
+     *   there is somewhere to go.
+     */
+    start: function (intent) {
+      try {
+        if (!intent || !intent.email) {
+          log('start called without an email');
+          return Promise.resolve({ ok: false, next: null, error: null });
+        }
+        var attr = resolveAttribution();
+        return post('/start', {
+          email: String(intent.email).trim().toLowerCase(),
+          sessionId: attr.sessionId
+        }).then(function (res) {
+          var next = (res && typeof res.next === 'string') ? res.next : null;
+          if (next) { log('application opened'); }
+          else { log('start not matched'); }
+          return { ok: Boolean(next), next: next, error: null };
+        }).catch(function (err) {
+          /* A refusal is the server's sentence and belongs in front of the
+             person. An outage is not, and gets the generic line the caller
+             supplies -- there is nothing they can do about either, but one
+             of them tells them what to fix. */
+          log('start failed', err);
+          return {
+            ok: false, next: null,
+            error: (err && err.refused && err.message) || null
+          };
+        });
+      } catch (e) {
+        log('start threw', e);
+        return Promise.resolve({ ok: false, next: null, error: null });
+      }
+    },
+
+    /**
      * The lead. Call this where the tool currently unlocks results.
      *
      * @param {object} lead
