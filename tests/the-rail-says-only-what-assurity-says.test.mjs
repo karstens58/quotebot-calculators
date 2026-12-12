@@ -43,7 +43,30 @@ test('EVERY LINE IS ONE ASSURITY PUBLISH THEMSELVES', () => {
     'Over 130 years',          // "over 130 years old"
     'Lincoln, Nebraska',       // "our Lincoln, Nebraska headquarters"
     'Mutual',                  // "As a mutual organization"
-    'Owned by policyholders',  // "owned by and accountable to the people we insure"
+    /*
+     * CHANGED 12 DECEMBER, AND CHECKED AT THE SOURCE FIRST, which is what
+     * the header above asks of anybody touching these strings.
+     *
+     * assurity.com/about-us, read that day, publishes:
+     *
+     *   "As a mutual organization, we're owned by and accountable to the
+     *    people we insure"
+     *   "Policyholders elect our board of directors"
+     *
+     * THE HYPHENATED TERM IS NOT ON THEIR SITE. Neither was the line it
+     * replaces -- "Owned by policyholders" was never verbatim either.
+     * Both are our compression of that same sentence, and Scott's call on
+     * the shorter one was the plain reading: the people they insure ARE
+     * policyholders, which their own board sentence says outright.
+     *
+     * Why it was shortened at all: measured on the real page, the three
+     * facts sat on one row at 1366 and up with ONE PIXEL to spare, and
+     * wrapped from 1280 down. A pixel is not a margin -- Plus Jakarta
+     * Sans arriving a shade wider than the fallback flips it -- so the
+     * rail looked broken at random. This buys 29px and moves the
+     * breakpoint to 1280. QBP-752.
+     */
+    'Policyholder-owned',
   ]) {
     assert.ok(rail.includes(line),
       `the rail no longer says "${line}", which is the carrier's own wording`);
@@ -60,6 +83,10 @@ test('AND NOTHING THEY DO NOT SAY', () => {
     ['holding', 'they are a mutual organization, not a holding company'],
     ['136 years', 'a computed age goes stale on its own and is not their phrasing'],
     ['largest', 'a superlative nobody has checked'],
+    /* The long form is gone and must not drift back in beside the short
+       one: two renderings of one claim in the same rail is how the
+       wrapping returns without anybody meaning it to. */
+    ['Owned by policyholders', 'replaced by the shorter rendering; see above'],
     ['#1', 'a superlative nobody has checked'],
   ]) {
     assert.ok(!rail.includes(wrong), `${why} ("${wrong}" is in the rail)`);
